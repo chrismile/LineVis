@@ -31,7 +31,7 @@ jobs:
       VCPKG_ROOT: ${{ github.workspace }}/third_party/vcpkg
       VCPKG_CACHE_DIR: ${{ github.workspace }}/third_party/vcpkg/bincache
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/third_party/vcpkg/bincache,readwrite
-      VCPKG_COMMIT_ID: "a9eee3b18df395dbb8be71a31bd78ea441056e42"
+      VCPKG_COMMIT_ID: "1c690c20c9d0a0bb0e659468556bed30eaf6a90a"
 
     steps:
       - uses: actions/checkout@v2
@@ -147,7 +147,7 @@ jobs:
             #rm /usr/local/bin/pydoc3 || true
             #rm /usr/local/bin/python3 || true
             #rm /usr/local/bin/python3-config || true
-            brew install --force --overwrite llvm@20 libomp pkg-config make autoconf automake autoconf-archive
+            brew install --force --overwrite llvm@20 libomp pkg-config make autoconf automake autoconf-archive libtool
           else
             echo "$RUNNER_OS is not supported."
             exit 1

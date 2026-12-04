@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        msystem: [ MINGW64, UCRT64, CLANG64 ]
+        msystem: [ UCRT64, CLANG64 ]
 
     runs-on: windows-2022
     name: "${{ github.workflow }} (${{ matrix.msystem }})"

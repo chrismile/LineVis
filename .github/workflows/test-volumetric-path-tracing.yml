@@ -18,7 +18,7 @@ jobs:
       sgl_REPO_DIR: ${{ github.workspace }}/sgl-repo
       sgl_DIR: ${{ github.workspace }}/sgl
       swiftshader_DIR: ${{ github.workspace }}/swiftshader
-      swiftshader_COMMIT_ID: 23b93c7cfe27e205e178a135a6ea24d1dcba1068
+      swiftshader_COMMIT_ID: "9c8d15f4c7e2cf9c4e6cdc9863ec535331215f5a"
 
     steps:
       - uses: actions/checkout@v2
@@ -35,7 +35,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install git cmake libglm-dev libsdl2-dev libsdl2-image-dev libsdl2-mixer-dev libsdl2-ttf-dev \
-          libpng-dev libboost-filesystem-dev libtinyxml2-dev libarchive-dev libglew-dev  libjsoncpp-dev libeigen3-dev \
+          libpng-dev libboost-filesystem-dev libtinyxml2-dev libarchive-dev libglew-dev libjsoncpp-dev libeigen3-dev \
           python3-dev libzmq3-dev libnetcdf-dev libopenexr-dev libeccodes-dev libeccodes-tools libopenjp2-7-dev \
           libgtest-dev
 
@@ -119,8 +119,9 @@ jobs:
       - name: Build (SwiftShader)
         if: steps.cache-swiftshader.outputs.cache-hit != 'true'
         run: |
-          git clone https://github.com/google/swiftshader.git ${{env.swiftshader_DIR}}
+          git clone https://github.com/chrismile/swiftshader.git ${{env.swiftshader_DIR}}
           git -C ${{env.swiftshader_DIR}} checkout ${{env.swiftshader_COMMIT_ID}}
+          git -C ${{env.swiftshader_DIR}} submodule update --init
           cmake ${{env.swiftshader_DIR}} -B ${{env.swiftshader_DIR}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}}
           cmake --build ${{env.swiftshader_DIR}}/build --config ${{env.BUILD_TYPE}} --parallel 4
 

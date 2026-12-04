@@ -66,7 +66,7 @@ jobs:
       VCPKG_ROOT: ${{ github.workspace }}/third_party/vcpkg
       VCPKG_CACHE_DIR: ${{ github.workspace }}/third_party/vcpkg/bincache
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/third_party/vcpkg/bincache,readwrite
-      VCPKG_COMMIT_ID: "a9eee3b18df395dbb8be71a31bd78ea441056e42"
+      VCPKG_COMMIT_ID: "1c690c20c9d0a0bb0e659468556bed30eaf6a90a"
       artifact_name: ${{ github.event.repository.name }}-${{ github.event.release.tag_name }}-${{ matrix.target_name }}
 
     steps:
