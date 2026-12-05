@@ -50,12 +50,13 @@
    MUST outlive @c handles since the pool does not own its memory in this example.
    @code
         const size_t poolSize = 1 << 30;// 1 GB
-        uint8_t *data = static_cast<uint8_t*>(std::malloc(size));// 1 GB buffer
+        uint8_t *data = static_cast<uint8_t*>(
+            ::operator new(poolSize, std::align_val_t(NANOVDB_DATA_ALIGNMENT)));
         auto pool = nanovdb::HostBuffer::createPool(poolSize, data);
         auto handles1 = nanovdb::io::readGrids("file1.nvdb", 0, pool);
         auto handles2 = nanovdb::io::readGrids("file2.nvdb", 0, pool);
         ....
-        std::free(data);
+        ::operator delete(data, std::align_val_t(NANOVDB_DATA_ALIGNMENT));
    @endcode
 
    Example that uses HostBuffer::createPool for externally managed host memory.
@@ -64,8 +65,11 @@
    MUST outlive @c handles since the pool does not own its memory in this example.
    @code
         const size_t poolSize = 1 << 30;// 1 GB
-        std::unique_ptr<uint8_t[]> array(new uint8_t[size]);// scoped buffer of 1 GB
-        auto pool = nanovdb::HostBuffer::createPool(poolSize, array.get());
+        size_t space = poolSize + NANOVDB_DATA_ALIGNMENT - 1;
+        std::unique_ptr<uint8_t[]> array(new uint8_t[space]);
+        void *data = array.get();
+        std::align(NANOVDB_DATA_ALIGNMENT, poolSize, data, space);
+        auto pool = nanovdb::HostBuffer::createPool(poolSize, data);
         auto handles = nanovdb::io::readGrids("file.nvdb", 0, pool);
    @endcode
 */
@@ -73,9 +77,11 @@
 #ifndef NANOVDB_HOSTBUFFER_H_HAS_BEEN_INCLUDED
 #define NANOVDB_HOSTBUFFER_H_HAS_BEEN_INCLUDED
 
+#include "../NanoVDB.h"
 #include <stdint.h> //    for types like int32_t etc
 #include <cstdio> //      for fprintf
-#include <cstdlib> //     for std::malloc/std::reallow/std::free
+#include <cstdlib> //     for exit
+#include <new>
 #include <memory>//       for std::make_shared
 #include <mutex>//        for std::mutex
 #include <unordered_set>//for std::unordered_set
@@ -150,6 +156,7 @@ public:
     /// @brief Return a pool buffer which satisfies: buffer.size == 0,
     ///        buffer.poolSize() == poolSize, and buffer.data() == nullptr.
     ///        If data==nullptr, memory for the pool will be allocated.
+    ///        External data must be aligned to NANOVDB_DATA_ALIGNMENT bytes.
     ///
     /// @throw If poolSize is zero.
     static HostBuffer createPool(uint64_t poolSize, void *data = nullptr);
@@ -157,6 +164,7 @@ public:
     /// @brief Return a full buffer which satisfies: buffer.size == bufferSize,
     ///        buffer.poolSize() == bufferSize, and buffer.data() == data.
     ///        If data==nullptr, memory for the pool will be allocated.
+    ///        External data must be aligned to NANOVDB_DATA_ALIGNMENT bytes.
     ///
     /// @throw If bufferSize is zero.
     static HostBuffer createFull(uint64_t bufferSize, void *data = nullptr);
@@ -191,7 +199,7 @@ public:
     /// @brief Returns the size in bytes of the memory pool shared with this instance.
     uint64_t poolSize() const;
 
-    /// @brief Return true if memory is managed (using std::malloc and std:free) by the
+    /// @brief Return true if memory is managed (using aligned new and delete) by the
     ///        shared pool in this buffer. Else memory is assumed to be managed externally.
     bool isManaged() const;
 
@@ -222,10 +230,9 @@ public:
     /// @brief Total number of bytes from the pool currently in use by buffers
     uint64_t poolUsage() const;
 
-    /// @brief resize the pool size. It will attempt to resize the existing
-    ///        memory block, but if that fails a deep copy is performed.
+    /// @brief Resize the pool size using a new aligned memory block and a deep copy.
     ///        If @c data is not NULL it will be used as new externally
-    ///        managed memory for the pool. All registered buffers are
+    ///        managed memory aligned to NANOVDB_DATA_ALIGNMENT bytes. All registered buffers are
     ///        updated so GridHandle::grid might return a new address (if
     ///        deep copy was performed).
     ///
@@ -255,10 +262,13 @@ struct HostBuffer::Pool
     Pool(uint64_t size = 0, void *data = nullptr) : mData((uint8_t*)data), mFree(mData), mSize(size), mManaged(data==nullptr)
     {
         if (mManaged) {
-            mData = mFree = static_cast<uint8_t*>(std::malloc(size));
+            mData = mFree = static_cast<uint8_t*>(
+                ::operator new(size, std::align_val_t(NANOVDB_DATA_ALIGNMENT), std::nothrow));
             if (mData == nullptr) {
-                throw std::runtime_error("Pool::Pool malloc failed");
+                throw std::runtime_error("Pool::Pool aligned allocation failed");
             }
+        } else if (reinterpret_cast<uintptr_t>(data) % NANOVDB_DATA_ALIGNMENT != 0) {
+            throw std::runtime_error("Pool::Pool external memory is misaligned");
         }
     }
 
@@ -267,7 +277,7 @@ struct HostBuffer::Pool
     {
         assert(mRegister.empty());
         if (mManaged) {
-            std::free(mData);
+            ::operator delete(mData, std::align_val_t(NANOVDB_DATA_ALIGNMENT));
         }
     }
 
@@ -289,7 +299,11 @@ struct HostBuffer::Pool
     /// @brief Allocate a buffer of the specified size and add it to the register
     void add(HostBuffer *buffer, uint64_t size)
     {
-        if (mFree + size > mData + mSize) {
+        const std::lock_guard<std::mutex> lock(mMutex);
+        const uint64_t used = this->usage();
+        const uint64_t padding = (NANOVDB_DATA_ALIGNMENT - used % NANOVDB_DATA_ALIGNMENT)
+                                 % NANOVDB_DATA_ALIGNMENT;
+        if (padding > mSize - used || size > mSize - used - padding) {
             std::stringstream ss;
             ss << "HostBuffer::Pool: insufficient memory\n"
                << "\tA buffer requested " << size << " bytes from a pool with "
@@ -299,10 +313,10 @@ struct HostBuffer::Pool
             //std::cerr << ss.str();
             throw std::runtime_error(ss.str());
         }
-        buffer->mSize = size;
-        const std::lock_guard<std::mutex> lock(mMutex);
         mRegister.insert(buffer);
-        buffer->mData = mFree;
+        buffer->mSize = size;
+        buffer->mData = mFree + padding;
+        mFree += padding;
         mFree += size;
     }
 
@@ -342,23 +356,26 @@ struct HostBuffer::Pool
             throw std::runtime_error("Pool::resize: insufficient memory");
         }
         const bool managed = (data == nullptr);
-        if (mManaged && managed && size != mSize) {// managed -> manged
-            data = std::realloc(mData, size);// performs both copy and free of mData
-        } else if (!mManaged && managed) {// un-managed -> managed
-            data = std::malloc(size);
+        if (mManaged && managed && size == mSize) {
+            return;
+        }
+        if (managed) {
+            data = ::operator new(size, std::align_val_t(NANOVDB_DATA_ALIGNMENT), std::nothrow);
+        } else if (reinterpret_cast<uintptr_t>(data) % NANOVDB_DATA_ALIGNMENT != 0) {
+            throw std::runtime_error("Pool::resize external memory is misaligned");
         }
         if (data == nullptr) {
             throw std::runtime_error("Pool::resize: allocation failed");
         } else if (data != mData) {
-            if (!(mManaged && managed)) {// no need to copy if managed -> managed
+            if (memUsage > 0) {
                 memcpy(data, mData, memUsage);
             }
             for (HostBuffer *buffer : mRegister) {// update registered buffers
                 buffer->mData = static_cast<uint8_t*>(data) + ptrdiff_t(buffer->mData - mData);
             }
             mFree = static_cast<uint8_t*>(data) + memUsage;// update the free pointer
-            if (mManaged && !managed) {// only free if managed -> un-managed
-                std::free(mData);
+            if (mManaged) {
+                ::operator delete(mData, std::align_val_t(NANOVDB_DATA_ALIGNMENT));
             }
             mData = static_cast<uint8_t*>(data);
         }
